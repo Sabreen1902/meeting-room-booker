@@ -1,0 +1,23 @@
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+
+from .database import Base
+
+
+class Room(Base):
+    __tablename__ = "rooms"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(50), nullable=False)
+    capacity = Column(Integer, nullable=False)
+
+
+class Booking(Base):
+    __tablename__ = "bookings"
+
+    id = Column(Integer, primary_key=True)
+    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=False)
+    title = Column(String(100), nullable=False)
+    booked_by = Column(String(50), nullable=False)
+    attendees = Column(Integer, nullable=False)
+    start_utc = Column(DateTime, nullable=False)
+    end_utc = Column(DateTime, nullable=False)
