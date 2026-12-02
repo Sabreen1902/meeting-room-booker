@@ -19,7 +19,7 @@ A full-stack meeting room booking application built using FastAPI, SQLite, SQLAl
 - Suggest alternative rooms when a booking conflicts
 - Validate office hours, duration, and room capacity
 - Store booking times in UTC and display them in India timezone
-
+- Display daily booking count summary in the calendar header (Capstone Enhancement)
 ## Setup
 
 ### Backend
@@ -106,6 +106,10 @@ Expected result:
 ```text
 12 passed
 ```
+
+## 🎓 Capstone Project Details
+- **Feature Enhancement:** Added live daily booking count summary in the calendar header.
+- **SDLC Coverage:** Requirements analysis (GitHub Issues), AI-assisted development, Git version control, and automated testing (13/13 passing `pytest` tests).
 
 ## Booking Rules
 
