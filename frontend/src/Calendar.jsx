@@ -190,6 +190,9 @@ function Calendar() {
         <div className="heading">
           <h1>Meeting Room Booker</h1>
           <p>Times shown in India timezone</p>
+          <p>
+            {bookings.length} booking(s) on {formatDate(selectedDate)}
+          </p>
         </div>
 
         <div className="controls">
