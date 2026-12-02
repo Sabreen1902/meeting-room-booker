@@ -9,11 +9,15 @@ sys.path.append(
     )
 )
 
+from datetime import datetime
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import main as main_module
 from app.main import app
 from app.database import Base, get_db
 
@@ -47,6 +51,19 @@ def override_get_db():
 app.dependency_overrides[get_db] = override_get_db
 
 client = TestClient(app)
+
+
+# The tests use fixed September 2026 dates, so freeze "now" before them
+# to keep the past-date check from rejecting these bookings.
+class FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 9, 1, 9, 0, tzinfo=tz)
+
+
+@pytest.fixture(autouse=True)
+def freeze_now(monkeypatch):
+    monkeypatch.setattr(main_module, "datetime", FrozenDatetime)
 
 
 # T1 - Valid booking
@@ -522,3 +539,45 @@ def test_available_rooms_without_timezone():
     )
 
     assert response.status_code == 400
+
+
+# T13 - Daily booking count (used by the calendar header)
+def test_daily_booking_count():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T13 Room", "capacity": 5}
+    ).json()["id"]
+
+    def book(day, start, end):
+        return client.post(
+            "/bookings",
+            json={
+                "room_id": room_id,
+                "title": "Count Meeting",
+                "booked_by": "Deeksha",
+                "attendees": 2,
+                "start": f"{day}T{start}:00+05:30",
+                "end": f"{day}T{end}:00+05:30"
+            }
+        )
+
+    def count(day):
+        response = client.get("/bookings", params={"date": day})
+        assert response.status_code == 200
+        return len(response.json())
+
+    assert count("2026-09-17") == 0
+
+    first = book("2026-09-17", "10:00", "11:00")
+    assert first.status_code == 201
+    assert book("2026-09-17", "12:00", "13:00").status_code == 201
+    assert book("2026-09-18", "10:00", "11:00").status_code == 201
+
+    assert count("2026-09-17") == 2
+    assert count("2026-09-18") == 1
+
+    delete_response = client.delete(f"/bookings/{first.json()['id']}")
+    assert delete_response.status_code == 204
+
+    assert count("2026-09-17") == 1
