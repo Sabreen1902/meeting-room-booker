@@ -2,13 +2,15 @@ from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
 
 from .database import Base
 
+DEFAULT_ROOM_CAPACITY = 10
+
 
 class Room(Base):
     __tablename__ = "rooms"
 
     id = Column(Integer, primary_key=True)
     name = Column(String(50), nullable=False)
-    capacity = Column(Integer, nullable=False)
+    capacity = Column(Integer, nullable=False, default=DEFAULT_ROOM_CAPACITY)
 
 
 class Booking(Base):

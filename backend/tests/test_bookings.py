@@ -581,3 +581,59 @@ def test_daily_booking_count():
     assert delete_response.status_code == 204
 
     assert count("2026-09-17") == 1
+
+# T14 - Filter available rooms by min_capacity
+def test_available_rooms_min_capacity():
+
+    small_id = client.post(
+        "/rooms",
+        json={"name": "T14 Small Room", "capacity": 4}
+    ).json()["id"]
+
+    large_id = client.post(
+        "/rooms",
+        json={"name": "T14 Large Room", "capacity": 12}
+    ).json()["id"]
+
+    params = {
+        "start": "2026-09-19T10:00:00+05:30",
+        "end": "2026-09-19T11:00:00+05:30",
+        "attendees": 2
+    }
+
+    unfiltered = {
+        room["id"]
+        for room in client.get("/rooms/available", params=params).json()
+    }
+
+    assert {small_id, large_id} <= unfiltered
+
+    response = client.get(
+        "/rooms/available",
+        params={**params, "min_capacity": 10}
+    )
+
+    assert response.status_code == 200
+
+    rooms = response.json()
+    room_ids = {room["id"] for room in rooms}
+
+    assert large_id in room_ids
+    assert small_id not in room_ids
+    assert all(room["capacity"] >= 10 for room in rooms)
+
+    invalid = client.get(
+        "/rooms/available",
+        params={**params, "min_capacity": 0}
+    )
+
+    assert invalid.status_code == 422
+
+
+# T15 - Room capacity defaults when omitted
+def test_room_default_capacity():
+
+    response = client.post("/rooms", json={"name": "T15 Default Room"})
+
+    assert response.status_code == 201
+    assert response.json()["capacity"] == 10

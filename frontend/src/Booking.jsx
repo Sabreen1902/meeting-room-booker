@@ -52,6 +52,14 @@ function Booking() {
   const [availableRooms, setAvailableRooms] = useState([]);
   const [availableLoading, setAvailableLoading] = useState(false);
   const [availableError, setAvailableError] = useState("");
+  const [minCapacity, setMinCapacity] = useState("");
+
+  const visibleRooms = rooms.filter(
+    (room) =>
+      !minCapacity ||
+      room.capacity >= Number(minCapacity) ||
+      String(room.id) === String(form.room_id)
+  );
 
   function handleChange(event) {
     const name = event.target.name;
@@ -147,7 +155,10 @@ function Booking() {
         "&end=" +
         encodeURIComponent(end) +
         "&attendees=" +
-        Number(form.attendees || 1);
+        Number(form.attendees || 1) +
+        (Number.isInteger(Number(minCapacity)) && Number(minCapacity) >= 1
+          ? "&min_capacity=" + Number(minCapacity)
+          : "");
 
       const response = await fetch(url);
 
@@ -391,6 +402,16 @@ function Booking() {
 
         <form onSubmit={handleSubmit}>
 
+          <label>Minimum capacity (optional)</label>
+
+          <input
+            type="number"
+            min="1"
+            value={minCapacity}
+            onChange={(event) => setMinCapacity(event.target.value)}
+            placeholder="Any"
+          />
+
           <label>Room</label>
 
           <select
@@ -403,7 +424,7 @@ function Booking() {
               Select room
             </option>
 
-            {rooms.map((room) => (
+            {visibleRooms.map((room) => (
               <option
                 key={room.id}
                 value={room.id}
@@ -412,6 +433,14 @@ function Booking() {
               </option>
             ))}
           </select>
+
+          {minCapacity &&
+            rooms.length > 0 &&
+            !rooms.some((room) => room.capacity >= Number(minCapacity)) && (
+              <p className="booking-error">
+                No rooms have a capacity of {minCapacity} or more.
+              </p>
+            )}
 
           <label>Title</label>
 

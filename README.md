@@ -20,6 +20,7 @@ A full-stack meeting room booking application built using FastAPI, SQLite, SQLAl
 - Validate office hours, duration, and room capacity
 - Store booking times in UTC and display them in India timezone
 - Display daily booking count summary in the calendar header (Capstone Enhancement)
+- Filter available rooms by minimum capacity (`min_capacity` query parameter on `GET /rooms/available` and a filter in the booking form); room capacity shown in calendar headers
 ## Setup
 
 ### Backend
@@ -104,12 +105,13 @@ pytest -q
 Expected result:
 
 ```text
-12 passed
+15 passed
 ```
 
 ## 🎓 Capstone Project Details
 - **Feature Enhancement:** Added live daily booking count summary in the calendar header.
-- **SDLC Coverage:** Requirements analysis (GitHub Issues), AI-assisted development, Git version control, and automated testing (13/13 passing `pytest` tests).
+- **Feature Enhancement:** Added room capacity filter and display (`min_capacity` on `GET /rooms/available`, minimum-capacity filter in the booking form, capacity in calendar room headers).
+- **SDLC Coverage:** Requirements analysis (GitHub Issues), AI-assisted development, Git version control, and automated testing (15/15 passing `pytest` tests). See [AGENTIC_WORKFLOW.md](AGENTIC_WORKFLOW.md) for the 8-step agentic pipeline.
 
 ## Booking Rules
 
@@ -120,6 +122,8 @@ Expected result:
 - Timestamps must include a timezone offset
 - Overlapping bookings in the same room are not allowed
 - Back-to-back bookings are allowed
+- `POST /rooms` may omit `capacity`; it defaults to **10** (allowed range 1-100)
+- `GET /rooms/available` accepts an optional `min_capacity` (integer >= 1) in addition to `attendees`
 
 ## Project Structure
 
@@ -143,6 +147,10 @@ frontend/
 │   ├── BookingsContext.jsx
 │   └── ...
 └── package.json
+
+artifacts/                    # SDLC pipeline documents (problem-spec, architecture, design, plan, code-review, test-report)
+agent_orchestrator.py         # scripted 8-phase pipeline with y/n approval gates
+.github/agents/               # custom Copilot agent: SDLC Orchestrator
 ```
 ## Screenshot
 ![Meeting Room Booker](Screenshot.png)

@@ -3,9 +3,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from datetime import datetime, date, timezone, time, timedelta
 from zoneinfo import ZoneInfo
+from typing import Optional
 from .database import engine, Base, get_db
 from . import models
-from .schemas import RoomCreate, BookingCreate
+from .schemas import RoomCreate, RoomResponse, BookingCreate
 
 app = FastAPI()
 
@@ -23,7 +24,7 @@ Base.metadata.create_all(bind=engine)
 def home():
     return {"message": "Meeting Room Booker API is running"}
 
-@app.post("/rooms", status_code=201)
+@app.post("/rooms", status_code=201, response_model=RoomResponse)
 def create_room(room: RoomCreate, db: Session = Depends(get_db)):
     existing_room = db.query(models.Room).filter(models.Room.name.ilike(room.name)).first()
 
@@ -37,7 +38,7 @@ def create_room(room: RoomCreate, db: Session = Depends(get_db)):
 
     return new_room
 
-@app.get("/rooms")
+@app.get("/rooms", response_model=list[RoomResponse])
 def get_rooms(db: Session = Depends(get_db)):
     rooms = db.query(models.Room).all()
     return rooms
@@ -166,8 +167,14 @@ def get_bookings(date: date = Query(...), db: Session = Depends(get_db)):
 
     return bookings
 
-@app.get("/rooms/available")
-def get_available_rooms(start: datetime, end: datetime, attendees: int, db: Session = Depends(get_db)):
+@app.get("/rooms/available", response_model=list[RoomResponse])
+def get_available_rooms(
+    start: datetime,
+    end: datetime,
+    attendees: int,
+    min_capacity: Optional[int] = Query(None, ge=1),
+    db: Session = Depends(get_db)
+):
     if (
         start.tzinfo is None
         or start.utcoffset() is None
@@ -185,7 +192,12 @@ def get_available_rooms(start: datetime, end: datetime, attendees: int, db: Sess
     start_utc = start.astimezone(timezone.utc)
     end_utc = end.astimezone(timezone.utc)
 
-    rooms = db.query(models.Room).filter(models.Room.capacity >= attendees).all()
+    room_query = db.query(models.Room).filter(models.Room.capacity >= attendees)
+
+    if min_capacity is not None:
+        room_query = room_query.filter(models.Room.capacity >= min_capacity)
+
+    rooms = room_query.all()
 
     available_rooms = []
 
