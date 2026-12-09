@@ -163,6 +163,16 @@ function Calendar() {
     navigate(`/book?${params.toString()}`);
   }
 
+  function isBookingEditable(booking) {
+    let date = String(booking.end_utc).replace(" ", "T");
+
+    if (!date.endsWith("Z") && !date.includes("+")) {
+      date += "Z";
+    }
+
+    return new Date(date) > currentTime;
+  }
+
   async function handleDelete(id) {
     if (!window.confirm("Delete this booking?")) {
       return;
@@ -460,6 +470,17 @@ function Calendar() {
               >
                 Close
               </button>
+
+              {isBookingEditable(selectedBooking) && (
+                <button
+                  className="edit-button"
+                  onClick={() =>
+                    navigate(`/book/${selectedBooking.id}`)
+                  }
+                >
+                  Edit
+                </button>
+              )}
 
               <button
                 className="delete-button"

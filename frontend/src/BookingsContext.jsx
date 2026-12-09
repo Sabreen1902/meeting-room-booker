@@ -103,6 +103,44 @@ export function BookingsProvider({ children }) {
     }
   }
 
+  // Update an existing booking
+  async function updateBooking(id, bookingData) {
+    setError("");
+
+    try {
+      const response = await fetch(`${API_URL}/bookings/${id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(bookingData)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        const error = new Error(
+          data.detail?.message || data.detail || "Booking update failed"
+        );
+
+        error.status = response.status;
+        error.response = data;
+
+        throw error;
+      }
+
+      return data;
+    } catch (error) {
+      console.error(error);
+
+      if (!error.status) {
+        throw new Error("Failed to connect to the server");
+      }
+
+      throw error;
+    }
+  }
+
   // Delete a booking
   async function deleteBooking(id) {
     setError("");
@@ -139,6 +177,7 @@ export function BookingsProvider({ children }) {
         fetchRooms,
         fetchBookings,
         createBooking,
+        updateBooking,
         deleteBooking
       }}
     >

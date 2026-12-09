@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBookings } from "./BookingsContext";
 import "./Booking.css";
 
 function Booking() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { bookingId } = useParams();
 
   const roomFromUrl = searchParams.get("room") || "";
   const dateFromUrl = searchParams.get("date") || "";
@@ -42,7 +43,8 @@ function Booking() {
   const {
     rooms,
     roomsLoading,
-    createBooking
+    createBooking,
+    updateBooking
   } = useBookings(form.date);
 
   const [submitting, setSubmitting] = useState(false);
@@ -53,6 +55,70 @@ function Booking() {
   const [availableLoading, setAvailableLoading] = useState(false);
   const [availableError, setAvailableError] = useState("");
   const [minCapacity, setMinCapacity] = useState("");
+
+  useEffect(() => {
+    if (!bookingId) {
+      return;
+    }
+
+    async function loadBooking() {
+      try {
+        const response = await fetch(
+          `http://localhost:8000/bookings/${bookingId}`
+        );
+
+        if (!response.ok) {
+          throw new Error("Could not load booking");
+        }
+
+        const data = await response.json();
+
+        function toKolkata(value, options) {
+          let date = String(value).replace(" ", "T");
+
+          if (!date.endsWith("Z") && !date.includes("+")) {
+            date += "Z";
+          }
+
+          return new Intl.DateTimeFormat(options.locale, {
+            ...options,
+            timeZone: "Asia/Kolkata"
+          }).format(new Date(date));
+        }
+
+        const date = toKolkata(data.start_utc, { locale: "en-CA" });
+
+        const start = toKolkata(data.start_utc, {
+          locale: "en-IN",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false
+        });
+
+        const end = toKolkata(data.end_utc, {
+          locale: "en-IN",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false
+        });
+
+        setForm({
+          room_id: data.room_id,
+          title: data.title,
+          booked_by: data.booked_by,
+          attendees: data.attendees,
+          date: date,
+          start: start,
+          end: end
+        });
+      } catch (error) {
+        console.error(error);
+        setError("Could not load booking");
+      }
+    }
+
+    loadBooking();
+  }, [bookingId]);
 
   const visibleRooms = rooms.filter(
     (room) =>
@@ -238,9 +304,13 @@ function Booking() {
         end: end
       };
 
-      await createBooking(bookingData);
-
-      setSuccess("Booking created successfully!");
+      if (bookingId) {
+        await updateBooking(bookingId, bookingData);
+        setSuccess("Booking updated successfully!");
+      } else {
+        await createBooking(bookingData);
+        setSuccess("Booking created successfully!");
+      }
 
       setTimeout(() => {
         navigate("/?date=" + form.date);
@@ -287,8 +357,8 @@ function Booking() {
 
         <div className="booking-header">
           <div>
-            <h1>New Booking</h1>
-            <p>Book a meeting room</p>
+            <h1>{bookingId ? "Edit Booking" : "New Booking"}</h1>
+            <p>{bookingId ? "Update meeting room booking" : "Book a meeting room"}</p>
           </div>
 
           <button
@@ -529,9 +599,9 @@ function Booking() {
               className="submit-button"
               disabled={submitting}
             >
-              {submitting
-                ? "Booking..."
-                : "Book Meeting"}
+              {bookingId
+                ? (submitting ? "Saving..." : "Save Changes")
+                : (submitting ? "Booking..." : "Book Meeting")}
             </button>
 
           </div>
