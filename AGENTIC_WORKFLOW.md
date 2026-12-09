@@ -17,6 +17,7 @@ This project uses an **Agentic Software Development Life Cycle (SDLC)** pipeline
 
 - **Custom Copilot agent:** `.github/agents/sdlc-orchestrator.agent.md` runs the protocol interactively and asks for approval (y/n) before each phase.
 - **Script:** `agent_orchestrator.py` runs the same 8 phases from the command line with y/n gates (`python agent_orchestrator.py`; `--start-at N` to resume; `--agent-cmd` to plug in an LLM).
+- **Jira (Phase 1):** the script creates a Jira issue (site `sabreenn192.atlassian.net`, project `KAN`, type `Task`) and writes the key into `artifacts/problem-spec.md`. Credentials are read from the `JIRA_EMAIL` and `JIRA_API_TOKEN` environment variables or from the git-ignored `.env` file in the project root (copy `.env.example`; real environment variables take precedence). An existing key in `problem-spec.md` is reused, so re-runs do not create duplicates; use `--new-jira-issue` to force a new one or `--skip-jira` to run offline.
 
 ## Run 1: Daily Booking Count Summary
 

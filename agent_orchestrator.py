@@ -26,6 +26,15 @@ How the "agents" run
     instead of guessing. Originals are backed up and restored if you reject
     the phase.
   * Phases 7-8 run real tools (pytest, npm build, uvicorn smoke test).
+  * Phase 1 also creates a Jira issue (REST API v3) and writes its key into
+    artifacts/problem-spec.md. Credentials come ONLY from the environment (or from a
+    git-ignored .env file in the project root; real environment variables win):
+        JIRA_EMAIL=you@example.com
+        JIRA_API_TOKEN=<api token>
+    Defaults: site sabreenn192.atlassian.net, project KAN, type Task (override with
+    --jira-domain / --jira-project / --jira-issue-type). A key already present in
+    problem-spec.md is reused so re-runs never create duplicates
+    (--new-jira-issue forces a new one, --skip-jira disables the step).
 
 Usage
   python agent_orchestrator.py                  # interactive, human gates
@@ -39,6 +48,7 @@ Exit codes: 0 success, 1 pipeline failed/aborted, 2 usage/preflight error.
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import math
@@ -58,6 +68,10 @@ from typing import Callable, Optional
 FEATURE_NAME = "Room Capacity Filter & Display"
 DEFAULT_CAPACITY = 10
 MAX_RETRIES_PER_PHASE = 3
+JIRA_DOMAIN = "sabreenn192.atlassian.net"
+JIRA_PROJECT_KEY = "KAN"
+JIRA_ISSUE_TYPE = "Task"
+JIRA_TIMEOUT_SECONDS = 30
 PROMPT_TOKEN_BUDGET = 6000
 DIFF_LINE_BUDGET = 150
 
@@ -125,6 +139,13 @@ class Context:
     archive: bool = True
     skip_build: bool = False
     skip_smoke: bool = False
+    jira_base_url: str = f"https://{JIRA_DOMAIN}"
+    jira_project: str = JIRA_PROJECT_KEY
+    jira_issue_type: str = JIRA_ISSUE_TYPE
+    skip_jira: bool = False
+    new_jira_issue: bool = False
+    jira_key: Optional[str] = None
+    jira_url: Optional[str] = None
     run_id: str = field(default_factory=lambda: dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     ledger: list[dict] = field(default_factory=list)
     decisions: list[dict] = field(default_factory=list)
@@ -148,6 +169,23 @@ class Context:
 
 def log(message: str = "") -> None:
     print(message, flush=True)
+
+
+def load_dotenv(path: Path) -> list[str]:
+    """Load KEY=VALUE lines into os.environ without overriding non-empty variables."""
+    loaded: list[str] = []
+    if not path.is_file():
+        return loaded
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip("'\"")
+        if key and value and not os.environ.get(key):
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
 
 
 def banner(number: int, name: str) -> None:
@@ -288,9 +326,155 @@ def generate_document(ctx: Context, phase: int, role: str, task: str,
 
 
 # --------------------------------------------------------------------------- #
+# Jira integration (Phase 1)
+# --------------------------------------------------------------------------- #
+JIRA_LINE_PREFIX = "**Jira ticket:**"
+
+
+def jira_credentials() -> tuple[str, str]:
+    email = os.environ.get("JIRA_EMAIL", "").strip()
+    token = os.environ.get("JIRA_API_TOKEN", "").strip()
+    missing = [name for name, value in (("JIRA_EMAIL", email), ("JIRA_API_TOKEN", token)) if not value]
+    if missing:
+        raise PipelineError(
+            f"Missing Jira credential(s): {', '.join(missing)}. Set them as environment variables "
+            "or in the .env file in the project root (never in code). Create a token at "
+            "https://id.atlassian.com/manage-profile/security/api-tokens. "
+            "Use --skip-jira to run without Jira."
+        )
+    return email, token
+
+
+def jira_check_base_url(base_url: str) -> str:
+    base_url = base_url.strip().rstrip("/")
+    scheme, _, rest = base_url.partition("://")
+    host = rest.split("/", 1)[0].split(":", 1)[0]
+    # Credentials are only ever sent over TLS (plain HTTP is allowed to loopback for tests).
+    if scheme != "https" and host not in ("127.0.0.1", "localhost"):
+        raise PipelineError(f"Refusing to send Jira credentials over non-HTTPS URL: {base_url}")
+    return base_url
+
+
+def jira_description(text: str) -> dict:
+    """Atlassian Document Format body (required by the v3 REST API)."""
+    paragraphs = [
+        {"type": "paragraph", "content": [{"type": "text", "text": line.rstrip()}]}
+        for line in text.splitlines() if line.strip()
+    ]
+    return {"version": 1, "type": "doc", "content": paragraphs}
+
+
+def jira_error_detail(body: str) -> str:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body.strip()[:300]
+    parts = list(data.get("errorMessages", []))
+    parts += [f"{field}: {message}" for field, message in data.get("errors", {}).items()]
+    return "; ".join(parts)[:300] or body.strip()[:300]
+
+
+def jira_create_issue(ctx: Context) -> tuple[str, str]:
+    """POST /rest/api/3/issue and return (key, browse_url). Never logs credentials."""
+    email, token = jira_credentials()
+    base_url = jira_check_base_url(ctx.jira_base_url)
+
+    payload = {
+        "fields": {
+            "project": {"key": ctx.jira_project},
+            "summary": FEATURE_NAME,
+            "issuetype": {"name": ctx.jira_issue_type},
+            "description": jira_description(FEATURE_SPEC),
+        }
+    }
+    auth = base64.b64encode(f"{email}:{token}".encode("utf-8")).decode("ascii")
+    request = urllib.request.Request(
+        f"{base_url}/rest/api/3/issue",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=JIRA_TIMEOUT_SECONDS) as response:
+            status_code = response.status
+            body = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        detail = jira_error_detail(exc.read().decode("utf-8", errors="replace"))
+        hints = {
+            401: "check JIRA_EMAIL and JIRA_API_TOKEN",
+            403: "the account lacks permission to create issues in this project",
+            404: f"project '{ctx.jira_project}' or site not found, or no access to it",
+        }
+        hint = hints.get(exc.code, "")
+        if exc.code == 400 and "issuetype" in detail.lower():
+            hint = "set a valid type with --jira-issue-type (e.g. Task, Story)"
+        raise PipelineError(
+            f"Jira returned HTTP {exc.code}" + (f" ({hint})" if hint else "")
+            + (f": {detail}" if detail else "")
+        ) from None
+    except urllib.error.URLError as exc:
+        raise PipelineError(f"Could not reach Jira at {base_url}: {exc.reason}") from None
+    except TimeoutError:
+        raise PipelineError(f"Jira request timed out after {JIRA_TIMEOUT_SECONDS}s") from None
+
+    try:
+        key = json.loads(body)["key"]
+    except (ValueError, KeyError, TypeError):
+        raise PipelineError(f"Jira returned HTTP {status_code} without an issue key") from None
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*-\d+", str(key)):
+        raise PipelineError(f"Jira returned an unexpected issue key: {key!r}")
+    return key, f"{base_url}/browse/{key}"
+
+
+def existing_jira_key(ctx: Context) -> Optional[tuple[str, str]]:
+    """Key already recorded in problem-spec.md, so re-runs do not create duplicates."""
+    match = re.search(
+        rf"^{re.escape(JIRA_LINE_PREFIX)}\s*\[({re.escape(ctx.jira_project)}-\d+)\]\(([^)]+)\)",
+        read_text(ctx.artifacts / ARTIFACT_FILES[1]), re.MULTILINE,
+    )
+    return (match.group(1), match.group(2)) if match else None
+
+
+def ensure_jira_issue(ctx: Context) -> str:
+    """Create the Jira issue once per feature; returns a one-line status for the gate."""
+    if ctx.skip_jira:
+        return "Jira skipped (--skip-jira)"
+    if ctx.jira_key:
+        return f"Jira {ctx.jira_key} (reused from this run)"
+
+    existing = None if ctx.new_jira_issue else existing_jira_key(ctx)
+    if existing:
+        ctx.jira_key, ctx.jira_url = existing
+        log(f"  [jira] reusing {ctx.jira_key} from problem-spec.md (use --new-jira-issue to force a new one)")
+        return f"Jira {ctx.jira_key} (reused)"
+
+    log(f"  [jira] creating issue in project {ctx.jira_project} on {ctx.jira_base_url} ...")
+    ctx.jira_key, ctx.jira_url = jira_create_issue(ctx)
+    log(f"  [jira] created {ctx.jira_key}: {ctx.jira_url}")
+    return f"Jira {ctx.jira_key} created"
+
+
+def inject_jira_reference(text: str, key: str, url: str) -> str:
+    lines = [line for line in text.splitlines() if not line.startswith(JIRA_LINE_PREFIX)]
+    reference = f"{JIRA_LINE_PREFIX} [{key}]({url})"
+    for index, line in enumerate(lines):
+        if line.startswith("# "):
+            return "\n".join(lines[:index + 1] + ["", reference] + lines[index + 1:])
+    return "\n".join([reference, ""] + lines)
+
+
+# --------------------------------------------------------------------------- #
 # Phases 1-4: documents
 # --------------------------------------------------------------------------- #
 def phase1_requirements(ctx: Context, feedback: str) -> PhaseResult:
+    # Create the ticket first: if Jira fails nothing is written, so no half-done phase.
+    jira_status = ensure_jira_issue(ctx)
+
     def template() -> str:
         f = scan_codebase(ctx)
         return f"""# Problem Specification - {FEATURE_NAME}
@@ -349,12 +533,18 @@ Maximum-capacity filter, room amenities, DB migrations tooling, auth.
 - A new `response_model` must keep the existing JSON shape (`id`, `name`, `capacity`).
 {feedback_section(feedback)}"""
 
-    return generate_document(
+    result = generate_document(
         ctx, 1, "Requirement Analysis Agent",
         "Write problem-spec.md: problem, goals, user stories, acceptance criteria, "
         "a gap analysis against the codebase facts, scope, and risks.",
         [], template, feedback,
     )
+
+    if ctx.jira_key and ctx.jira_url:
+        spec = ctx.artifacts / ARTIFACT_FILES[1]
+        write_artifact(spec, inject_jira_reference(read_text(spec), ctx.jira_key, ctx.jira_url))
+    result.summary += f"; {jira_status}"
+    return result
 
 
 def phase2_architecture(ctx: Context, feedback: str) -> PhaseResult:
@@ -1228,6 +1418,7 @@ def save_state(ctx: Context) -> None:
         "updated": dt.datetime.now().isoformat(timespec="seconds"),
         "decisions": ctx.decisions,
         "token_ledger": ctx.ledger,
+        "jira": {"key": ctx.jira_key, "url": ctx.jira_url},
     }
     write_artifact(ctx.artifacts / ".pipeline-state.json", json.dumps(state, indent=2))
 
@@ -1333,6 +1524,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="overwrite existing artifacts without archiving them")
     parser.add_argument("--skip-frontend-build", action="store_true")
     parser.add_argument("--skip-smoke", action="store_true")
+    parser.add_argument("--skip-jira", action="store_true",
+                        help="do not create a Jira issue in phase 1 (offline runs)")
+    parser.add_argument("--new-jira-issue", action="store_true",
+                        help="create a new Jira issue even if problem-spec.md already has a key")
+    parser.add_argument("--jira-domain", default=os.environ.get("JIRA_DOMAIN", JIRA_DOMAIN),
+                        help=f"Jira Cloud host (default: {JIRA_DOMAIN})")
+    parser.add_argument("--jira-project", default=os.environ.get("JIRA_PROJECT_KEY", JIRA_PROJECT_KEY),
+                        help=f"Jira project key (default: {JIRA_PROJECT_KEY})")
+    parser.add_argument("--jira-issue-type", default=os.environ.get("JIRA_ISSUE_TYPE", JIRA_ISSUE_TYPE),
+                        help=f"Jira issue type name (default: {JIRA_ISSUE_TYPE})")
     return parser.parse_args(argv)
 
 
@@ -1342,6 +1543,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    load_dotenv(args.root.resolve() / ".env")
     ctx = Context(
         root=args.root.resolve(),
         agent_cmd=args.agent_cmd,
@@ -1349,6 +1551,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         archive=not args.no_archive,
         skip_build=args.skip_frontend_build,
         skip_smoke=args.skip_smoke,
+        jira_base_url=f"https://{re.sub(r'^https?://', '', args.jira_domain).strip('/')}",
+        jira_project=args.jira_project,
+        jira_issue_type=args.jira_issue_type,
+        skip_jira=args.skip_jira,
+        new_jira_issue=args.new_jira_issue,
     )
 
     try:

@@ -40,22 +40,3 @@ GET /rooms/available?start=<iso>&end=<iso>&attendees=<int>[&min_capacity=<int>]
 ## 5. Backwards compatibility and rollout
 No breaking changes. Route order is preserved (`/rooms/available` stays static).
 Rollback is a revert of the touched files; no data to undo.
-
-## 6. As-built verification (2026-12-08)
-Checked against `git diff` of the working tree:
-
-| Decision | As built | Verdict |
-|----------|----------|---------|
-| Server-side `min_capacity` filter | extra `.filter(capacity >= min_capacity)` on the existing query, only when the parameter is set | Matches |
-| Optional + validated | `Optional[int] = Query(None, ge=1)`, so 0 or non-integers give 422 | Matches |
-| Python-side default, no migration | `default=DEFAULT_ROOM_CAPACITY` on the column; `meeting_room.db` untouched | Matches |
-| Single constant | defined in `models.py`, imported by `schemas.py` (no import cycle) | Matches |
-| `response_model` on room routes | applied to `POST /rooms`, `GET /rooms`, `GET /rooms/available`; shape stays `id`, `name`, `capacity` | Matches |
-| Route order | `/rooms/available` is a static path and no `/rooms/{id}` route exists | Matches |
-
-Observations (none blocking):
-- The `RoomCreate` default relaxes the `POST /rooms` contract: clients may now omit `capacity`. This is additive but should be mentioned in the README.
-- `response_model` filtering means any future extra `Room` column will not be exposed until `RoomResponse` is updated. This is intended.
-- `min_capacity` has no upper bound; a value above every room's capacity returns an empty list, which the UI already handles.
-- The frontend filter is client-side and only narrows the Room dropdown. The server-side `min_capacity` is used when fetching alternative rooms after a conflict.
-- Pre-existing, out of scope: `/rooms/available` does not validate office hours or past dates the way `POST /bookings` does.

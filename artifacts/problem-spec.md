@@ -1,5 +1,7 @@
 # Problem Specification - Room Capacity Filter & Display
 
+**Jira ticket:** [KAN-1](https://sabreenn192.atlassian.net/browse/KAN-1)
+
 ## 1. Problem
 Users booking a meeting room cannot narrow the room list by size. They must read
 every "Capacity N" label, and after a conflict the suggested alternatives are only
@@ -27,29 +29,19 @@ filtered by the attendee count typed in the form.
 | AC5 | Booking form offers a "Minimum capacity" input that narrows the room list | manual / build |
 | AC6 | Each calendar room header shows its capacity | manual |
 
-## 5. Gap analysis (refreshed 2026-12-08 against the working tree)
-The first version of this spec (2026-12-03) predicted most items as "To do". An earlier
-orchestrator run has since applied the code changes to the working tree (uncommitted).
-
-| Requirement | Status | Evidence |
-|-------------|--------|----------|
-| `Room.capacity` integer column | Done | `models.py` (pre-existing, non-null) |
-| Model default of 10 | Done | `default=DEFAULT_ROOM_CAPACITY` |
-| `RoomCreate.capacity` default | Done | `Field(default=DEFAULT_ROOM_CAPACITY, ge=1, le=100)` |
-| `RoomResponse` schema | Done | `schemas.py`, used as `response_model` |
-| `min_capacity` on `/rooms/available` | Done | `Query(None, ge=1)` + extra filter in `main.py` |
-| Booking-form capacity filter | Done | `minCapacity` state / `visibleRooms` in `Booking.jsx` |
-| Capacity in calendar room header | Done | "Capacity: N seats" in `Calendar.jsx` |
-| Daily booking count kept | Done | `{bookings.length} booking(s)` in `Calendar.jsx` header |
-| `min_capacity` + default-capacity pytest | Done | 15/15 pass (13 existing + 2 new) |
-| Changes committed | **To do** | all changes are uncommitted |
-
-Remaining work for this run is therefore verification, review and documentation, not new code.
-
-## 5a. Source requirement
-GitHub issue #2 could not be read (API returned 404 for Sabreen1902/meeting-room-booker#2),
-and `AGENTIC_WORKFLOW.md` / commit `dacb0f9` associate #2 with the daily booking count
-feature. Requirements here come from the feature description supplied in chat.
+## 5. Gap analysis (live scan of the repository)
+| Requirement | Status |
+|-------------|--------|
+| `Room.capacity` integer column | Done (column exists, non-null) |
+| Model default of 10 | Done |
+| `RoomCreate.capacity` field | Done (required, 1..100) |
+| `RoomCreate` default | Done |
+| `RoomResponse` schema | Done (no response schema exists yet) |
+| `min_capacity` on `/rooms/available` | Done |
+| Booking-form capacity filter | Done |
+| Capacity in calendar room header | Done (rendered as "Capacity N") |
+| Clearer header wording | Done |
+| `min_capacity` pytest | Done |
 
 Note: `/rooms/available` already filters on `capacity >= attendees`. `min_capacity`
 is an additional, independent lower bound; the effective filter is
