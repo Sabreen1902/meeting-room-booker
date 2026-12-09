@@ -637,3 +637,428 @@ def test_room_default_capacity():
 
     assert response.status_code == 201
     assert response.json()["capacity"] == 10
+
+
+# T16 - AC-1: Edit time only
+def test_edit_time_only_success():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T16 Room", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Original Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-20T10:00:00+05:30",
+            "end": "2026-09-20T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{booking_id}",
+        json={
+            "room_id": room_id,
+            "title": "Original Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-20T14:00:00+05:30",
+            "end": "2026-09-20T15:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == booking_id
+    assert data["start_utc"] == "2026-09-20T08:30:00"
+    assert data["end_utc"] == "2026-09-20T09:30:00"
+
+
+# T17 - AC-2: Edit room only
+def test_edit_room_only_success():
+
+    room_a_id = client.post(
+        "/rooms",
+        json={"name": "T17 Room A", "capacity": 5}
+    ).json()["id"]
+
+    room_b_id = client.post(
+        "/rooms",
+        json={"name": "T17 Room B", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_a_id,
+            "title": "Room Swap Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-21T10:00:00+05:30",
+            "end": "2026-09-21T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{booking_id}",
+        json={
+            "room_id": room_b_id,
+            "title": "Room Swap Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-21T10:00:00+05:30",
+            "end": "2026-09-21T11:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == booking_id
+    assert data["room_id"] == room_b_id
+
+
+# T18 - AC-3, NFR-1: Edit into conflict with another booking
+def test_edit_conflict_with_other_booking():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T18 Room", "capacity": 5}
+    ).json()["id"]
+
+    first_booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "First Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-22T10:00:00+05:30",
+            "end": "2026-09-22T11:00:00+05:30"
+        }
+    )
+
+    second_booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Second Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-22T13:00:00+05:30",
+            "end": "2026-09-22T14:00:00+05:30"
+        }
+    )
+
+    assert first_booking.status_code == 201
+    assert second_booking.status_code == 201
+
+    first_id = first_booking.json()["id"]
+    second_id = second_booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{first_id}",
+        json={
+            "room_id": room_id,
+            "title": "First Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-22T13:30:00+05:30",
+            "end": "2026-09-22T14:30:00+05:30"
+        }
+    )
+
+    assert response.status_code == 409
+
+    data = response.json()
+
+    assert "conflict" in data["detail"]
+    assert data["detail"]["conflict"]["id"] == second_id
+
+    unchanged = client.get(f"/bookings/{first_id}")
+
+    assert unchanged.status_code == 200
+    assert unchanged.json()["start_utc"] == "2026-09-22T04:30:00"
+    assert unchanged.json()["end_utc"] == "2026-09-22T05:30:00"
+
+
+# T19 - AC-4: Edit that only overlaps the booking's own current slot is allowed
+def test_edit_self_overlap_allowed():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T19 Room", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Self Overlap Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-23T10:00:00+05:30",
+            "end": "2026-09-23T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{booking_id}",
+        json={
+            "room_id": room_id,
+            "title": "Self Overlap Meeting Updated",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-23T10:00:00+05:30",
+            "end": "2026-09-23T11:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Self Overlap Meeting Updated"
+
+
+# T20 - AC-5, NFR-1, NFR-2: Edit validation rules match creation rules
+def test_edit_rejects_same_validation_rules():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T20 Room", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Base Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-24T10:00:00+05:30",
+            "end": "2026-09-24T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    def assert_rejected_and_unchanged(start, end):
+        response = client.put(
+            f"/bookings/{booking_id}",
+            json={
+                "room_id": room_id,
+                "title": "Base Meeting",
+                "booked_by": "Deeksha",
+                "attendees": 2,
+                "start": start,
+                "end": end
+            }
+        )
+
+        assert response.status_code == 400
+
+        unchanged = client.get(f"/bookings/{booking_id}")
+
+        assert unchanged.status_code == 200
+        assert unchanged.json()["start_utc"] == "2026-09-24T04:30:00"
+        assert unchanged.json()["end_utc"] == "2026-09-24T05:30:00"
+
+    # Outside office hours
+    assert_rejected_and_unchanged(
+        "2026-09-24T08:00:00+05:30", "2026-09-24T09:00:00+05:30"
+    )
+
+    # Spans two different calendar days
+    assert_rejected_and_unchanged(
+        "2026-09-24T17:30:00+05:30", "2026-09-25T09:30:00+05:30"
+    )
+
+    # Duration under 15 minutes
+    assert_rejected_and_unchanged(
+        "2026-09-24T10:00:00+05:30", "2026-09-24T10:10:00+05:30"
+    )
+
+    # Duration over 4 hours
+    assert_rejected_and_unchanged(
+        "2026-09-24T09:00:00+05:30", "2026-09-24T14:00:00+05:30"
+    )
+
+    # Start date in the past (frozen "now" is 2026-09-01)
+    assert_rejected_and_unchanged(
+        "2026-08-31T10:00:00+05:30", "2026-08-31T11:00:00+05:30"
+    )
+
+
+# T21 - AC-6, NFR-1: Edit rejected when attendees exceed the new room's capacity
+def test_edit_rejects_capacity_exceeded():
+
+    low_capacity_room_id = client.post(
+        "/rooms",
+        json={"name": "T21 Low Capacity Room", "capacity": 2}
+    ).json()["id"]
+
+    other_room_id = client.post(
+        "/rooms",
+        json={"name": "T21 Other Room", "capacity": 10}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": other_room_id,
+            "title": "Large Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 5,
+            "start": "2026-09-25T10:00:00+05:30",
+            "end": "2026-09-25T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{booking_id}",
+        json={
+            "room_id": low_capacity_room_id,
+            "title": "Large Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 5,
+            "start": "2026-09-25T10:00:00+05:30",
+            "end": "2026-09-25T11:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 400
+
+    unchanged = client.get(f"/bookings/{booking_id}")
+
+    assert unchanged.status_code == 200
+    assert unchanged.json()["room_id"] == other_room_id
+
+
+# T22 - AC-7: Editing a nonexistent booking returns 404
+def test_edit_booking_not_found():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T22 Room", "capacity": 5}
+    ).json()["id"]
+
+    response = client.put(
+        "/bookings/99999",
+        json={
+            "room_id": room_id,
+            "title": "Ghost Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-26T10:00:00+05:30",
+            "end": "2026-09-26T11:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 404
+    assert "not found" in response.json()["detail"].lower()
+
+
+# T23 - Editing a booking into a nonexistent room returns 404
+def test_edit_room_not_found():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T23 Room", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Relocating Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-27T10:00:00+05:30",
+            "end": "2026-09-27T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.put(
+        f"/bookings/{booking_id}",
+        json={
+            "room_id": 999999,
+            "title": "Relocating Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-27T10:00:00+05:30",
+            "end": "2026-09-27T11:00:00+05:30"
+        }
+    )
+
+    assert response.status_code == 404
+    assert "room not found" in response.json()["detail"].lower()
+
+
+# T24 - Get a single booking by id
+def test_get_booking_by_id():
+
+    room_id = client.post(
+        "/rooms",
+        json={"name": "T24 Room", "capacity": 5}
+    ).json()["id"]
+
+    booking = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "title": "Lookup Meeting",
+            "booked_by": "Deeksha",
+            "attendees": 2,
+            "start": "2026-09-28T10:00:00+05:30",
+            "end": "2026-09-28T11:00:00+05:30"
+        }
+    )
+
+    assert booking.status_code == 201
+
+    booking_id = booking.json()["id"]
+
+    response = client.get(f"/bookings/{booking_id}")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == booking_id
+    assert data["room_id"] == room_id
+    assert data["title"] == "Lookup Meeting"
+    assert data["booked_by"] == "Deeksha"
+    assert data["attendees"] == 2
+    assert data["start_utc"] == "2026-09-28T04:30:00"
+    assert data["end_utc"] == "2026-09-28T05:30:00"
+
+    missing = client.get("/bookings/99999")
+
+    assert missing.status_code == 404

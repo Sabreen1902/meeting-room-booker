@@ -23,6 +23,8 @@ function App() {
 
           <Route path="/book" element={<Booking />}/>
 
+          <Route path="/book/:bookingId" element={<Booking />}/>
+
         </Routes>
 
       </BookingsProvider>

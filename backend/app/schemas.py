@@ -36,3 +36,7 @@ class BookingCreate(BaseModel):
     start: datetime
 
     end: datetime
+
+
+class BookingUpdate(BookingCreate):
+    pass
